@@ -17,6 +17,7 @@
 //! Elm MVU application state, message handling, and event subscriptions.
 
 use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -135,6 +136,7 @@ pub(crate) struct App {
     pub preset_name_input: String,
     pub status_message: Option<String>,
     status_deadline: Option<Instant>,
+    config_path: Option<PathBuf>,
     focus: FocusState,
     quitting: bool,
 }
@@ -160,13 +162,22 @@ impl App {
             let _ = ipc_tx.send_blocking(BackendSignal::ToggleClose);
         });
 
+        let (presets, linked, config_path, load_err) = match Config::load() {
+            Ok(cfg) => (
+                cfg.presets(),
+                cfg.linked(),
+                Some(cfg.file().to_path_buf()),
+                None,
+            ),
+            Err(err) => (Vec::new(), false, Config::path(), Some(err.to_string())),
+        };
+
+        if linked {
+            controller.set_linked_preference(true);
+        }
+
         let view = controller.view();
         controller.start();
-
-        let (presets, load_err) = match Config::load() {
-            Ok(cfg) => (cfg.presets(), None),
-            Err(err) => (Vec::new(), Some(err.to_string())),
-        };
 
         let mut app = Self {
             controller,
@@ -186,6 +197,7 @@ impl App {
             preset_name_input: String::new(),
             status_message: None,
             status_deadline: None,
+            config_path,
             focus: FocusState::Starting {
                 opened_at: Instant::now(),
                 seen_focus: false,
@@ -338,8 +350,7 @@ impl App {
             }
 
             Message::ToggleLock => {
-                self.controller.toggle_lock();
-                self.view = self.controller.view();
+                self.toggle_lock();
                 Task::none()
             }
 
@@ -499,6 +510,28 @@ impl App {
         }
     }
 
+    fn toggle_lock(&mut self) {
+        if let Some(linked) = self.controller.toggle_lock() {
+            self.persist_linked(linked);
+        }
+        self.view = self.controller.view();
+    }
+
+    fn persist_linked(&mut self, linked: bool) {
+        let Some(path) = self.config_path.clone() else {
+            return;
+        };
+        match Config::load_from(path) {
+            Ok(mut cfg) => {
+                cfg.set_linked(linked);
+                if let Err(err) = cfg.save() {
+                    self.show_status(err.to_string());
+                }
+            }
+            Err(err) => self.show_status(err.to_string()),
+        }
+    }
+
     fn show_status(&mut self, msg: String) {
         self.status_message = Some(msg);
         self.status_deadline = Some(Instant::now() + STATUS_DURATION);
@@ -654,8 +687,7 @@ impl App {
                 self.view = self.controller.view();
             }
             Action::Lock => {
-                self.controller.toggle_lock();
-                self.view = self.controller.view();
+                self.toggle_lock();
             }
             Action::Sync => {
                 self.controller.sync();
@@ -771,6 +803,7 @@ mod tests {
             preset_name_input: String::new(),
             status_message: None,
             status_deadline: None,
+            config_path: None,
             focus: FocusState::Starting {
                 opened_at: Instant::now()
                     .checked_sub(Duration::from_secs(1))

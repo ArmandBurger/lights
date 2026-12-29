@@ -58,7 +58,7 @@ impl Config {
         Self::load_from(path)
     }
 
-    fn load_from(path: PathBuf) -> Result<Self, ConfigError> {
+    pub fn load_from(path: PathBuf) -> Result<Self, ConfigError> {
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == ErrorKind::NotFound => Self::DEFAULT.to_owned(),
@@ -75,6 +75,19 @@ impl Config {
 
     pub fn file(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether monitors should start linked together (`linked = true` in `config.toml`).
+    pub fn linked(&self) -> bool {
+        self.doc
+            .get("linked")
+            .and_then(Item::as_bool)
+            .unwrap_or(false)
+    }
+
+    /// Persist whether monitors should stay linked between runs.
+    pub fn set_linked(&mut self, linked: bool) {
+        self.doc["linked"] = value(linked);
     }
 
     /// In file order, leaving out entries that are not a whole `0..=100`.
@@ -174,21 +187,28 @@ mod tests {
         config.set_preset("Night", Brightness::clamped(25));
         config.set_preset("reading", Brightness::clamped(60));
         config.remove_preset("loud");
+        assert!(!config.linked());
+        config.set_linked(true);
         config.save().unwrap();
 
         let text = fs::read_to_string(&path).unwrap();
         fs::remove_dir_all(&dir).unwrap();
-        assert!(text.starts_with("# mine\n[presets]\n"), "{text}");
+        assert!(text.contains("linked = true\n"), "{text}");
+        assert!(text.contains("# mine\n[presets]\n"), "{text}");
         assert!(text.contains("broken = \"x\""), "{text}");
         assert!(!text.contains("loud"), "{text}");
 
-        let config = Config {
+        let mut config = Config {
             path,
             doc: text.parse().unwrap(),
         };
+        assert!(config.linked());
         assert_eq!(
             names(&config),
             [("night".to_owned(), 25), ("reading".to_owned(), 60)]
         );
+
+        config.set_linked(false);
+        assert!(!config.linked());
     }
 }

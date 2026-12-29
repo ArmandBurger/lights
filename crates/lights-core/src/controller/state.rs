@@ -28,6 +28,34 @@ use super::link::Link;
 /// Bus -> brightness (`None`: unreadable).
 pub(super) type Readings = HashMap<BusId, Option<Brightness>>;
 
+/// Whether monitors are linked together.
+#[derive(Default)]
+pub(super) enum LinkState {
+    #[default]
+    Unlinked,
+    /// User wants monitors linked; engages once monitors are detected and readable.
+    Pending,
+    /// Actively linked across all detected monitors.
+    Active(Link),
+}
+
+impl LinkState {
+    pub(super) const fn is_active(&self) -> bool {
+        matches!(self, Self::Active(_))
+    }
+
+    pub(super) const fn is_wanted(&self) -> bool {
+        !matches!(self, Self::Unlinked)
+    }
+
+    pub(super) const fn active_mut(&mut self) -> Option<&mut Link> {
+        match self {
+            Self::Active(link) => Some(link),
+            Self::Unlinked | Self::Pending => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct State {
     /// Addressable displays only, shared via `Arc` so `Controller::view`
@@ -36,7 +64,7 @@ pub(super) struct State {
     pub detected: bool,
     pub layout: u64,
     pub selected: usize,
-    pub link: Option<Link>,
+    pub link: LinkState,
     pub values: Readings,
     /// Targets waiting to be written.
     pub pending: HashMap<BusId, Brightness>,
@@ -102,12 +130,35 @@ impl State {
         self.deadlines.values().copied().min()
     }
 
+    /// Establish a `Link` across all detected monitors if every monitor has a
+    /// known brightness. Returns `true` if linked.
+    pub(super) fn try_enable_link(&mut self) -> bool {
+        if self.displays.is_empty() {
+            return false;
+        }
+        let values: Option<Vec<(BusId, Brightness)>> = self
+            .buses()
+            .into_iter()
+            .map(|bus| self.shown(bus).map(|value| (bus, value)))
+            .collect();
+
+        if let (Some(values), Some(level)) = (values, self.shown(self.selected_bus())) {
+            self.link = LinkState::Active(Link::new(values, level));
+            true
+        } else {
+            false
+        }
+    }
+
     /// Readings, unless the bus has a write queued or running.
     pub(super) fn apply_reads(&mut self, values: Readings) {
         for (bus, value) in values {
             if !self.busy(bus) {
                 self.values.insert(bus, value);
             }
+        }
+        if matches!(self.link, LinkState::Pending) {
+            self.try_enable_link();
         }
     }
 }

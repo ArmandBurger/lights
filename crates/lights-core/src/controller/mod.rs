@@ -42,7 +42,7 @@ use crate::monitors::Display;
 use crate::types::{Brightness, BusId};
 
 use link::Link;
-use state::{Readings, State, bus_of};
+use state::{LinkState, Readings, State, bus_of};
 pub use view::{MonitorView, View};
 
 const REFRESH: Duration = Duration::from_millis(1500);
@@ -146,13 +146,13 @@ impl Controller {
                     bus,
                     value: st.shown(bus),
                     busy: st.busy(bus),
-                    selected: st.link.is_some() || pos == st.selected,
+                    selected: st.link.is_active() || pos == st.selected,
                 }
             })
             .collect();
         View {
             detected: st.detected,
-            locked: st.link.is_some(),
+            locked: st.link.is_active() || (!st.detected && st.link.is_wanted()),
             layout: st.layout,
             monitors,
         }
@@ -265,8 +265,9 @@ impl Controller {
             let mut st = self.inner.lock();
             let buses = st.buses();
 
-            if st.link.is_some() {
-                st.link = Some(Link::new(buses.iter().map(|&bus| (bus, value)), value));
+            if st.link.is_active() {
+                st.link =
+                    LinkState::Active(Link::new(buses.iter().map(|&bus| (bus, value)), value));
             }
 
             for bus in buses {
@@ -285,7 +286,7 @@ impl Controller {
         let level = {
             let st = self.inner.lock();
 
-            if st.link.is_none() {
+            if !st.link.is_active() {
                 return;
             }
 
@@ -311,27 +312,50 @@ impl Controller {
         }
     }
 
+    /// Set the initial or persisted linked preference.
+    ///
+    /// If monitors are already detected and readable, links them immediately;
+    /// otherwise they will be linked automatically as soon as detection finishes.
+    pub fn set_linked_preference(&self, linked: bool) {
+        {
+            let mut st = self.inner.lock();
+            if linked {
+                if !st.link.is_active() {
+                    st.link = LinkState::Pending;
+                    st.try_enable_link();
+                }
+            } else {
+                st.link = LinkState::Unlinked;
+            }
+        }
+
+        (self.inner.notify)();
+    }
+
     /// Lock (linking the monitors as they are now) or unlock.
-    pub fn toggle_lock(&self) {
-        let message = {
+    ///
+    /// Returns `Some(new_linked)` when the linked preference changed so callers
+    /// can persist it, or `None` if linking failed (e.g. brightness unknown).
+    pub fn toggle_lock(&self) -> Option<bool> {
+        let (changed, message) = {
             let mut st = self.inner.lock();
 
-            if st.link.take().is_some() || st.displays.is_empty() {
-                None
+            if st.link.is_wanted() {
+                st.link = LinkState::Unlinked;
+                (Some(false), None)
+            } else if st.displays.is_empty() {
+                st.link = LinkState::Pending;
+                (
+                    Some(true),
+                    Some("linked: will link monitors once detected".to_owned()),
+                )
+            } else if st.try_enable_link() {
+                (
+                    Some(true),
+                    Some("linked: monitors move together, keeping their differences".to_owned()),
+                )
             } else {
-                let values: Option<Vec<(BusId, Brightness)>> = st
-                    .buses()
-                    .into_iter()
-                    .map(|bus| st.shown(bus).map(|value| (bus, value)))
-                    .collect();
-
-                match (values, st.shown(st.selected_bus())) {
-                    (Some(values), Some(level)) => {
-                        st.link = Some(Link::new(values, level));
-                        Some("linked: monitors move together, keeping their differences".to_owned())
-                    }
-                    _ => Some("cannot link: brightness unknown".to_owned()),
-                }
+                (None, Some("cannot link: brightness unknown".to_owned()))
             }
         };
 
@@ -340,6 +364,7 @@ impl Controller {
         }
 
         (self.inner.notify)();
+        changed
     }
 }
 
@@ -359,7 +384,7 @@ impl Inner {
             let bus = bus.unwrap_or_else(|| st.selected_bus());
             let shown = st.shown(bus);
 
-            if let Some(link) = &mut st.link {
+            if let Some(link) = st.link.active_mut() {
                 link.move_to(bus, compute(link.unclamped(bus)));
                 let targets = link.targets();
                 let mut changed = false;
@@ -583,7 +608,11 @@ impl Inner {
 
             if !same_topology(&displays, &st.displays) {
                 st.layout += 1;
-                st.link = None;
+                st.link = if st.link.is_wanted() {
+                    LinkState::Pending
+                } else {
+                    LinkState::Unlinked
+                };
             }
 
             st.displays = displays;
@@ -812,6 +841,30 @@ mod tests {
         assert_eq!(fake.value(BusId::new(101)), Some(b(45)));
         // Parallel flush of 2x 80ms writes should complete well under 150ms.
         assert!(elapsed < Duration::from_millis(150), "elapsed: {elapsed:?}");
+    }
+
+    #[test]
+    fn linked_preference_auto_links_on_load_and_reload() {
+        let fake = Arc::new(Fake::new(2, Duration::ZERO));
+        let c = Controller::new(fake, || {}, |_| {});
+        c.set_linked_preference(true);
+        // Shows linked before detection completes so UI doesn't flicker.
+        assert!(c.view().locked);
+
+        c.inner.load();
+        assert!(c.view().locked);
+        assert!(c.view().can_sync());
+
+        // Stepping one monitor moves both while keeping their 20%/35% offset.
+        c.step(1, Some(BusId::new(100)));
+        assert_eq!(values(&c), [Some(b(25)), Some(b(40))]);
+
+        // Unlinking clears both link and preference.
+        assert_eq!(c.toggle_lock(), Some(false));
+        assert!(!c.view().locked);
+        c.inner.load();
+        assert!(!c.view().locked);
+        c.shutdown();
     }
 
     #[test]

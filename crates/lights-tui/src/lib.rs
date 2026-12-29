@@ -32,6 +32,7 @@ mod theme;
 mod toast;
 
 use std::io::{self, stdout};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
@@ -68,6 +69,7 @@ struct App {
     picker: Option<PresetPicker>,
     hits: Hits,
     hover: Option<Hit>,
+    config_path: Option<PathBuf>,
     quit: bool,
 }
 
@@ -86,6 +88,14 @@ pub fn run() -> io::Result<()> {
         },
     );
 
+    let (linked, config_path) = match Config::load() {
+        Ok(cfg) => (cfg.linked(), Some(cfg.file().to_path_buf())),
+        Err(_) => (false, Config::path()),
+    };
+    if linked {
+        controller.set_linked_preference(true);
+    }
+
     thread::spawn(move || {
         while let Ok(input) = event::read() {
             if tx.send(Event::Input(input)).is_err() {
@@ -103,7 +113,7 @@ pub fn run() -> io::Result<()> {
         restore_hook(info);
     }));
 
-    let mut app = App::new(controller.clone());
+    let mut app = App::new(controller.clone(), config_path);
     controller.start();
     let result = app.event_loop(&mut terminal, &rx);
 
@@ -115,7 +125,7 @@ pub fn run() -> io::Result<()> {
 }
 
 impl App {
-    fn new(controller: Controller) -> Self {
+    fn new(controller: Controller, config_path: Option<PathBuf>) -> Self {
         Self {
             view: controller.view(),
             controller,
@@ -125,7 +135,26 @@ impl App {
             picker: None,
             hits: Hits::default(),
             hover: None,
+            config_path,
             quit: false,
+        }
+    }
+
+    fn toggle_lock(&mut self) {
+        let Some(linked) = self.controller.toggle_lock() else {
+            return;
+        };
+        let Some(path) = self.config_path.clone() else {
+            return;
+        };
+        match Config::load_from(path) {
+            Ok(mut cfg) => {
+                cfg.set_linked(linked);
+                if let Err(err) = cfg.save() {
+                    self.toast = Some(Toast::new(err.to_string()));
+                }
+            }
+            Err(err) => self.toast = Some(Toast::new(err.to_string())),
         }
     }
 
@@ -223,7 +252,7 @@ impl App {
             Action::Select(delta) => c.select(delta),
             Action::Step(steps) => c.step(steps, None),
             Action::Set(value) => c.set_level(value, None),
-            Action::Lock => c.toggle_lock(),
+            Action::Lock => self.toggle_lock(),
             Action::Sync => c.sync(),
             Action::Presets => match Config::load() {
                 Ok(config) => {
@@ -291,7 +320,7 @@ impl App {
         match mouse.kind {
             MouseEventKind::Moved | MouseEventKind::Drag(_) => self.hover = hit,
             MouseEventKind::Down(MouseButton::Left) => match hit {
-                Some(Hit::Lock) => self.controller.toggle_lock(),
+                Some(Hit::Lock) => self.toggle_lock(),
                 Some(Hit::Sync) => self.controller.sync(),
                 Some(Hit::About) => self.show("About", legal::about()),
                 Some(Hit::Select(bus)) => self.controller.select_bus(bus),
@@ -339,7 +368,7 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
 
-        App::new(controller)
+        App::new(controller, None)
     }
 
     fn render(app: &mut App, width: u16, height: u16) -> String {
