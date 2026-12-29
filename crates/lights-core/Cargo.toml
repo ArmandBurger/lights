@@ -8,5 +8,16 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
+thiserror.workspace = true
 toml_edit.workspace = true
+
+[dev-dependencies]
+divan.workspace = true
+
+[[bench]]
+name = "core_bench"
+harness = false

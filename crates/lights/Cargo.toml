@@ -10,6 +10,9 @@ authors.workspace = true
 repository.workspace = true
 default-run = "lights"
 
+[lints]
+workspace = true
+
 [features]
 default = ["tui", "gui"]
 tui = ["dep:lights-tui"]
@@ -30,7 +33,7 @@ required-features = ["gui"]
 [package.metadata.deb]
 maintainer = "Armand Burger <22417562+ArmandBurger@users.noreply.github.com>"
 copyright = "2026, Armand Burger"
-extended-description = "Set every monitor at once, link them or pick a preset, from the terminal or the desktop."
+extended-description = "Set every monitor at once, link them or pick a preset, from the terminal or a fullscreen desktop overlay."
 section = "utils"
 priority = "optional"
 depends = "$auto, ddcutil (>= 1.4.1)"

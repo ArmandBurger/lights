@@ -16,6 +16,7 @@
 
 //! Clickable areas, recorded while drawing.
 
+use lights_core::types::BusId;
 use ratatui::layout::{Position, Rect};
 
 /// Something on screen that reacts to the mouse.
@@ -24,9 +25,9 @@ pub(crate) enum Hit {
     Lock,
     Sync,
     About,
-    Select(u32),
+    Select(BusId),
     Step {
-        bus: u32,
+        bus: BusId,
         steps: i32,
     },
     /// A row of the preset picker.
@@ -38,16 +39,16 @@ pub(crate) enum Hit {
 pub(crate) struct Hits(Vec<(Rect, Hit)>);
 
 impl Hits {
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.0.clear();
     }
 
-    pub fn push(&mut self, area: Rect, hit: Hit) {
+    pub(crate) fn push(&mut self, area: Rect, hit: Hit) {
         self.0.push((area, hit));
     }
 
     /// The topmost hit at a cell.
-    pub fn at(&self, column: u16, row: u16) -> Option<Hit> {
+    pub(crate) fn at(&self, column: u16, row: u16) -> Option<Hit> {
         let at = Position::new(column, row);
         self.0
             .iter()
@@ -57,7 +58,7 @@ impl Hits {
     }
 
     #[cfg(test)]
-    pub fn area(&self, hit: Hit) -> Option<Rect> {
+    pub(crate) fn area(&self, hit: Hit) -> Option<Rect> {
         self.0
             .iter()
             .find(|(_, h)| *h == hit)

@@ -32,7 +32,7 @@ pub(crate) struct Toast {
 impl Toast {
     const TIME: Duration = Duration::from_secs(1);
 
-    pub fn new(text: String) -> Self {
+    pub(crate) fn new(text: String) -> Self {
         Self {
             text,
             shown: Instant::now(),
@@ -40,16 +40,16 @@ impl Toast {
     }
 
     /// Time left before it should be hidden.
-    pub fn remaining(&self) -> Duration {
+    pub(crate) fn remaining(&self) -> Duration {
         Self::TIME.saturating_sub(self.shown.elapsed())
     }
 
-    pub fn expired(&self) -> bool {
+    pub(crate) fn expired(&self) -> bool {
         self.remaining().is_zero()
     }
 
     /// Draw in the bottom-right corner of `area`.
-    pub fn draw(&self, frame: &mut Frame, area: Rect) {
+    pub(crate) fn draw(&self, frame: &mut Frame, area: Rect) {
         let width = (self.text.chars().count() as u16 + 4).min(area.width);
         let height = 3.min(area.height);
 

@@ -22,15 +22,15 @@ use std::thread;
 use std::time::Duration;
 
 use super::Backend;
-use crate::brightness;
-use crate::ddcutil::DdcError;
+use crate::error::DdcError;
 use crate::monitors::Display;
+use crate::types::{Brightness, BusId};
 
 /// Set `LIGHTS_FAKE_MONITORS=N` to run the TUI or desktop UI against N of them.
 pub struct Fake {
     count: u32,
     delay: Duration,
-    values: Mutex<HashMap<u32, i32>>,
+    values: Mutex<HashMap<BusId, Brightness>>,
 }
 
 impl Fake {
@@ -38,7 +38,7 @@ impl Fake {
 
     pub fn new(count: u32, delay: Duration) -> Self {
         let values = (0..count)
-            .map(|i| (Self::bus(i), 20 + (i as i32 * 15) % 80))
+            .map(|i| (Self::bus(i), Brightness::clamped(20 + (i as i32 * 15) % 80)))
             .collect();
         Self {
             count,
@@ -53,12 +53,12 @@ impl Fake {
         Some(Self::new(count, Duration::from_millis(300)))
     }
 
-    fn bus(i: u32) -> u32 {
-        100 + i
+    const fn bus(i: u32) -> BusId {
+        BusId::new(100 + i)
     }
 
     /// The value last written to `bus` (for tests).
-    pub fn value(&self, bus: u32) -> Option<i32> {
+    pub fn value(&self, bus: BusId) -> Option<Brightness> {
         self.values
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -69,7 +69,9 @@ impl Fake {
 
 impl Backend for Fake {
     fn detect(&self) -> Result<Vec<Display>, DdcError> {
-        thread::sleep(self.delay);
+        if !self.delay.is_zero() {
+            thread::sleep(self.delay);
+        }
         Ok((0..self.count)
             .map(|i| Display {
                 index: Some(i + 1),
@@ -82,15 +84,17 @@ impl Backend for Fake {
             .collect())
     }
 
-    fn get(&self, bus: u32) -> Result<i32, DdcError> {
-        thread::sleep(self.delay);
-        self.value(bus)
-            .ok_or_else(|| DdcError(format!("no fake monitor on bus {bus}")))
+    fn get(&self, bus: BusId) -> Result<Brightness, DdcError> {
+        if !self.delay.is_zero() {
+            thread::sleep(self.delay);
+        }
+        self.value(bus).ok_or(DdcError::MissingMonitor { bus })
     }
 
-    fn set(&self, bus: u32, value: i32) -> Result<i32, DdcError> {
-        thread::sleep(self.delay);
-        let value = brightness::clamp(value);
+    fn set(&self, bus: BusId, value: Brightness) -> Result<Brightness, DdcError> {
+        if !self.delay.is_zero() {
+            thread::sleep(self.delay);
+        }
         self.values
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

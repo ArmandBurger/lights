@@ -14,68 +14,64 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! GTK 4 desktop UI for lights.
+//! Iced fullscreen transparent overlay desktop UI for `lights`.
 //!
-//! Same model as the TUI: each monitor is a screen with a minus half and a
-//! plus half (click to step by 5, snapping to multiples of 5), its name and
-//! info underneath. Every action is also on the keyboard with vim-style keys
-//! (see `VimKeys::HELP`), handled before GTK's own focus navigation. Presets
-//! live in the config file, which the presets button edits. The
-//! About dialog carries the copyright, licence and third-party notices.
+//! Renders a borderless, fullscreen, always-on-top ARGB transparent window on
+//! the active monitor with a dimmed click-to-dismiss scrim behind the centered
+//! floating HUD.
 
-mod card;
-mod icon;
-mod link_button;
-mod presets_button;
-mod scalable_icon;
-mod status_bar;
-mod window;
+mod app;
+mod icons;
+mod ipc;
+mod theme;
+mod views;
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use iced::{Theme, window};
 
-use gtk::prelude::*;
-use gtk::{gdk, gio};
-
-use crate::icon::Icon;
-use crate::window::Window;
+use crate::app::App;
 
 pub const APP_ID: &str = "io.github.armandburger.lights";
-/// Styles for the cards and the status bar.
-const CSS: &str = include_str!("../assets/style.css");
 
-fn startup() {
-    let Some(display) = gdk::Display::default() else {
-        return;
+/// Run the desktop overlay until dismissed; returns the exit status.
+///
+/// If an overlay is already running, signals it to close cleanly and returns
+/// immediately (hotkey-friendly toggle behavior).
+pub fn run() -> i32 {
+    if ipc::toggle_existing() {
+        return 0;
+    }
+
+    let window_settings = window::Settings {
+        fullscreen: true,
+        decorations: false,
+        transparent: true,
+        resizable: true,
+        level: window::Level::AlwaysOnTop,
+        exit_on_close_request: false,
+        platform_specific: window::settings::PlatformSpecific {
+            application_id: APP_ID.to_owned(),
+            override_redirect: false,
+        },
+        ..window::Settings::default()
     };
 
-    gtk::IconTheme::for_display(&display).add_resource_path(Icon::RESOURCE_PATH);
-    gtk::Window::set_default_icon_name(APP_ID);
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(CSS);
-    gtk::style_context_add_provider_for_display(
-        &display,
-        &provider,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-    );
-}
+    let result = iced::application(App::boot, App::update, App::view)
+        .title("lights")
+        .window(window_settings)
+        .theme(|_: &App| Theme::Dark)
+        .style(|_: &App, _: &Theme| iced::theme::Style {
+            background_color: theme::SCRIM,
+            text_color: theme::TEXT_PRIMARY,
+        })
+        .subscription(App::subscription)
+        .antialiasing(true)
+        .run();
 
-/// Run the desktop UI until it is closed; returns the exit status.
-pub fn run() -> i32 {
-    gio::resources_register_include!("lights.gresource").expect("icons are compiled in");
-    let app = gtk::Application::builder().application_id(APP_ID).build();
-    app.connect_startup(|_| startup());
-    // A second launch re-activates the running instance.
-    let window: RefCell<Option<Rc<Window>>> = RefCell::new(None);
-
-    app.connect_activate(move |app| {
-        let ui = window
-            .borrow_mut()
-            .get_or_insert_with(|| Window::new(app))
-            .clone();
-        ui.window.present();
-    });
-
-    // Our own arguments were parsed already; GTK gets none.
-    i32::from(app.run_with_args::<&str>(&[]).get())
+    match result {
+        Ok(()) => 0,
+        Err(err) => {
+            eprintln!("error: {err}");
+            1
+        }
+    }
 }

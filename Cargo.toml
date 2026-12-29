@@ -11,21 +11,54 @@ license = "GPL-3.0-or-later"
 authors = ["Armand Burger"]
 repository = "https://github.com/ArmandBurger/lights"
 
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+unused_lifetimes = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+await_holding_lock = "deny"
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+too_many_lines = "allow"
+
 [workspace.dependencies]
 lights-core = { path = "crates/lights-core" }
 lights-tui = { path = "crates/lights-tui" }
 lights-gui = { path = "crates/lights-gui" }
 async-channel = "=2.5.0"
-clap = { version = "=4.6.7", features = ["derive"] }
-glib-build-tools = "=0.22.8"
-gtk = { package = "gtk4", version = "=0.11.5", features = ["v4_12"] }
+clap = { version = "=4.6.10", features = ["derive"] }
+divan = "=0.1.21"
+iced = { version = "=0.14.0", default-features = false, features = [
+    "advanced",
+    "tiny-skia",
+    "svg",
+    "crisp",
+    "smol",
+    "x11",
+    "wayland",
+] }
 ratatui = "=0.30.2"
-serde_json = { version = "=1.0.154", features = ["preserve_order"] }
-toml_edit = "=0.25.17"
+serde_json = { version = "=1.0.157", features = ["preserve_order"] }
+thiserror = "=2.0.27"
+toml_edit = "=0.25.22"
 
 [profile.release]
-opt-level = "z" # Smol
+opt-level = 3
 debug = false
 strip = true
-lto = true
+lto = "fat"
 codegen-units = 1
+
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
+strip = false

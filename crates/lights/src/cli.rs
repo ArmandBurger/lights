@@ -22,6 +22,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use lights_core::config::Config;
 use lights_core::ddcutil::DdcError;
 use lights_core::monitors;
+use lights_core::types::{Brightness, BusId};
 use lights_core::{VERSION, brightness, legal};
 
 use crate::target::Target;
@@ -39,13 +40,13 @@ static LONG_VERSION: LazyLock<String> =
     long_version = LONG_VERSION.as_str(),
     after_help = legal::notice("type `lights show w'", "type `lights show c'"),
 )]
-pub struct Cli {
+pub(crate) struct Cli {
     #[command(subcommand)]
-    pub command: Option<Command>,
+    pub(crate) command: Option<Command>,
 }
 
 #[derive(Subcommand)]
-pub enum Command {
+pub(crate) enum Command {
     /// Raw ddcutil monitor detection
     Detect,
     /// List detected displays
@@ -86,14 +87,14 @@ pub enum Command {
     },
     /// Launch the interactive TUI (the default)
     Tui,
-    /// Launch the desktop (GTK 4) UI
+    /// Launch the fullscreen desktop overlay (Iced)
     Gui,
     /// Show the warranty (w), licence conditions (c) or third-party notices (n)
     Show { what: Shown },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-pub enum Shown {
+pub(crate) enum Shown {
     W,
     C,
     N,
@@ -101,7 +102,7 @@ pub enum Shown {
 
 impl Command {
     /// Ok(false): the command ran but failed on some display.
-    pub fn run(&self) -> Result<bool, String> {
+    pub(crate) fn run(&self) -> Result<bool, String> {
         match self {
             Self::Detect => Self::detect(),
             Self::Info => Self::info(),
@@ -116,7 +117,7 @@ impl Command {
             Self::Preset { name, json } => Self::preset(name.as_deref(), *json),
             Self::Tui => Self::tui(),
             Self::Gui => Self::gui(),
-            Self::Show { what } => Self::show(*what),
+            Self::Show { what } => Ok(Self::show(*what)),
         }
     }
 
@@ -160,7 +161,7 @@ impl Command {
         if json {
             let out: Vec<serde_json::Value> = read
                 .map(|(d, value)| {
-                    serde_json::json!({"display": d.index, "model": d.model, "brightness": value})
+                    serde_json::json!({"display": d.index, "model": d.model, "brightness": value.get()})
                 })
                 .collect();
             println!(
@@ -169,7 +170,7 @@ impl Command {
             );
         } else {
             for (d, value) in read {
-                println!("display {} ({}): {value}%", d.label(), d.model);
+                println!("display {} ({}): {value}", d.label(), d.model);
             }
         }
 
@@ -189,11 +190,12 @@ impl Command {
         let percent: i32 = percent
             .parse()
             .map_err(|_| format!("invalid percent '{percent}' (expected 0-100)"))?;
-        Self::apply(&target, |bus| brightness::set_value(bus, percent))
+        let level = Brightness::clamped(percent);
+        Self::apply(&target, |bus| brightness::set_value(bus, level))
     }
 
     fn preset(name: Option<&str>, json: bool) -> Result<bool, String> {
-        let config = Config::load()?;
+        let config = Config::load().map_err(|e| e.to_string())?;
 
         let Some(name) = name else {
             let presets = config.presets();
@@ -201,7 +203,7 @@ impl Command {
             if json {
                 let out: Vec<serde_json::Value> = presets
                     .iter()
-                    .map(|p| serde_json::json!({"name": p.name, "brightness": p.level}))
+                    .map(|p| serde_json::json!({"name": p.name, "brightness": p.level.get()}))
                     .collect();
                 println!(
                     "{}",
@@ -209,7 +211,7 @@ impl Command {
                 );
             } else {
                 for p in &presets {
-                    println!("{:<12} {}%", p.name, p.level);
+                    println!("{:<12} {}", p.name, p.level);
                 }
 
                 println!("(edit {})", config.file().display());
@@ -231,13 +233,13 @@ impl Command {
     /// Run `f` on every target and print the brightness it leaves.
     fn apply(
         target: &Target,
-        f: impl Fn(u32) -> Result<i32, DdcError> + Sync,
+        f: impl Fn(BusId) -> Result<Brightness, DdcError> + Sync,
     ) -> Result<bool, String> {
         let mut ok = true;
 
         for (d, r) in target.run(f)? {
             match r {
-                Ok(value) => println!("display {} ({}): {value}%", d.label(), d.model),
+                Ok(value) => println!("display {} ({}): {value}", d.label(), d.model),
                 Err(e) => {
                     eprintln!("error on display {} ({}): {e}", d.label(), d.model);
                     ok = false;
@@ -248,7 +250,7 @@ impl Command {
         Ok(ok)
     }
 
-    fn show(what: Shown) -> Result<bool, String> {
+    fn show(what: Shown) -> bool {
         let text = match what {
             Shown::W => legal::WARRANTY,
             Shown::C => legal::LICENSE,
@@ -256,7 +258,7 @@ impl Command {
         };
 
         print!("{text}");
-        Ok(true)
+        true
     }
 
     #[cfg(feature = "tui")]
@@ -271,6 +273,10 @@ impl Command {
     }
 
     #[cfg(feature = "gui")]
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "matches the #[cfg(not(feature = \"gui\"))] signature"
+    )]
     fn gui() -> Result<bool, String> {
         Ok(lights_gui::run() == 0)
     }

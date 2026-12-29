@@ -34,7 +34,7 @@ impl Overlay {
     const PAGE: i32 = 20;
     const WHEEL: i32 = 3;
 
-    pub fn new(title: &'static str, text: String) -> Self {
+    pub(crate) fn new(title: &'static str, text: String) -> Self {
         Self {
             title,
             text,
@@ -43,16 +43,16 @@ impl Overlay {
     }
 
     /// Scroll by `lines` (negative: up). Clamped to the text when drawn.
-    pub fn scroll_by(&mut self, lines: i32) {
+    pub(crate) fn scroll_by(&mut self, lines: i32) {
         self.scroll = self.scroll.saturating_add_signed(lines as i16);
     }
 
-    pub fn scroll_wheel(&mut self, down: bool) {
+    pub(crate) fn scroll_wheel(&mut self, down: bool) {
         self.scroll_by(if down { Self::WHEEL } else { -Self::WHEEL });
     }
 
     /// Handle a key; false when it closes the overlay.
-    pub fn on_key(&mut self, code: KeyCode) -> bool {
+    pub(crate) fn on_key(&mut self, code: KeyCode) -> bool {
         match code {
             KeyCode::Esc | KeyCode::Char('q' | 'w' | 'c' | 'n' | '?') => return false,
             KeyCode::Char('j') | KeyCode::Down => self.scroll_by(1),
@@ -67,7 +67,7 @@ impl Overlay {
         true
     }
 
-    pub fn draw(&mut self, frame: &mut Frame) {
+    pub(crate) fn draw(&mut self, frame: &mut Frame) {
         let full = frame.area();
         let width = 84.min(full.width);
         let height = (full.height * 9 / 10).max(3).min(full.height);

@@ -28,7 +28,7 @@ pub(crate) struct Glyph {
 }
 
 impl Glyph {
-    pub const PLUS: [Self; 3] = [
+    pub(crate) const PLUS: [Self; 3] = [
         Self {
             min_width: 12,
             min_height: 5,
@@ -52,7 +52,7 @@ impl Glyph {
         },
     ];
 
-    pub const MINUS: [Self; 3] = [
+    pub(crate) const MINUS: [Self; 3] = [
         Self {
             min_width: 12,
             min_height: 5,
@@ -71,7 +71,7 @@ impl Glyph {
     ];
 
     /// The largest of `sizes` (largest first) that fits in `area`.
-    pub fn fit(sizes: &[Self], area: Rect) -> &Self {
+    pub(crate) fn fit(sizes: &[Self], area: Rect) -> &Self {
         sizes
             .iter()
             .find(|g| area.width >= g.min_width && area.height >= g.min_height)

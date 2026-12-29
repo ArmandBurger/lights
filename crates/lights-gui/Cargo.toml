@@ -1,6 +1,6 @@
 [package]
 name = "lights-gui"
-description = "GTK 4 desktop UI for lights"
+description = "Iced fullscreen overlay desktop UI for lights"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,10 +9,10 @@ license = "GPL-3.0-or-later AND MIT"
 authors.workspace = true
 repository.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 lights-core.workspace = true
 async-channel.workspace = true
-gtk.workspace = true
-
-[build-dependencies]
-glib-build-tools.workspace = true
+iced.workspace = true

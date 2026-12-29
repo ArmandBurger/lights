@@ -22,12 +22,13 @@ use std::thread;
 
 use lights_core::ddcutil::DdcError;
 use lights_core::monitors::{self, Display};
+use lights_core::types::{Brightness, BusId};
 
 /// A display and what running a command on it returned.
-pub type Outcome = (Display, Result<i32, DdcError>);
+pub(crate) type Outcome = (Display, Result<Brightness, DdcError>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Target {
+pub(crate) enum Target {
     /// `all` or `*`.
     All,
     /// The `Display N` number from `ddcutil detect`.
@@ -80,9 +81,9 @@ impl Target {
     }
 
     /// Detect displays and run `f(bus)` on each match, in parallel.
-    pub fn run(
+    pub(crate) fn run(
         &self,
-        f: impl Fn(u32) -> Result<i32, DdcError> + Sync,
+        f: impl Fn(BusId) -> Result<Brightness, DdcError> + Sync,
     ) -> Result<Vec<Outcome>, String> {
         let targets = self.select(monitors::detect().map_err(|e| e.to_string())?)?;
         let f = &f;
@@ -98,9 +99,7 @@ impl Target {
             handles
                 .into_iter()
                 .map(|(d, h)| {
-                    let result = h
-                        .join()
-                        .unwrap_or_else(|_| Err(DdcError("worker panicked".into())));
+                    let result = h.join().unwrap_or(Err(DdcError::WorkerPanicked));
                     (d, result)
                 })
                 .collect()

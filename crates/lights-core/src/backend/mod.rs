@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Where the controller gets monitors and brightness from: ddcutil, or a set
+//! Where the controller gets monitors and brightness from: `ddcutil`, or a set
 //! of fake monitors for trying the UIs without touching real ones.
 
 mod fake;
@@ -22,18 +22,19 @@ mod fake;
 use std::sync::Arc;
 
 use crate::brightness;
-use crate::ddcutil::DdcError;
+use crate::error::DdcError;
 use crate::monitors::{self, Display};
+use crate::types::{Brightness, BusId};
 
 pub use fake::Fake;
 
 pub trait Backend: Send + Sync {
     fn detect(&self) -> Result<Vec<Display>, DdcError>;
-    fn get(&self, bus: u32) -> Result<i32, DdcError>;
-    fn set(&self, bus: u32, value: i32) -> Result<i32, DdcError>;
+    fn get(&self, bus: BusId) -> Result<Brightness, DdcError>;
+    fn set(&self, bus: BusId, value: Brightness) -> Result<Brightness, DdcError>;
 }
 
-/// Real monitors, through ddcutil.
+/// Real monitors, through `ddcutil`.
 pub struct Ddcutil;
 
 impl Backend for Ddcutil {
@@ -41,16 +42,16 @@ impl Backend for Ddcutil {
         monitors::detect()
     }
 
-    fn get(&self, bus: u32) -> Result<i32, DdcError> {
+    fn get(&self, bus: BusId) -> Result<Brightness, DdcError> {
         brightness::get_value(bus)
     }
 
-    fn set(&self, bus: u32, value: i32) -> Result<i32, DdcError> {
+    fn set(&self, bus: BusId, value: Brightness) -> Result<Brightness, DdcError> {
         brightness::set_value(bus, value)
     }
 }
 
-/// Fake monitors if `LIGHTS_FAKE_MONITORS` is set, else ddcutil.
+/// Fake monitors if `LIGHTS_FAKE_MONITORS` is set, else `ddcutil`.
 pub fn from_env() -> Arc<dyn Backend> {
     match Fake::from_env() {
         Some(fake) => Arc::new(fake),

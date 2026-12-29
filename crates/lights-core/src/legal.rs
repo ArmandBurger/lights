@@ -29,7 +29,7 @@ pub const NOTICES: &str = include_str!("../../../THIRD_PARTY_NOTICES.md");
 /// The short notice the GPL asks interactive programs to show on start-up.
 ///
 /// `show_w`/`show_c` say how to view the warranty and the licence
-/// conditions in the current interface, e.g. "type `lights show w'".
+/// conditions in the current interface, e.g. `"type lights show w"`.
 pub fn notice(show_w: &str, show_c: &str) -> String {
     format!(
         "{COPYRIGHT}\n\

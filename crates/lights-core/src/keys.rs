@@ -19,7 +19,9 @@
 //! Both UIs translate their key events into a `Key` (a printable character
 //! such as `'k'`, `'K'`, `'5'`, `'%'`, or an arrow / Escape) and feed it to
 //! `VimKeys`, which returns what to do. A count prefix repeats a motion, as
-//! in vim: `3k` is three steps up.
+//! in vim: `3k` is three steps up. Zero heap allocations per keystroke.
+
+use crate::types::Brightness;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
@@ -39,8 +41,8 @@ pub enum Action {
     Select(i32),
     /// Step brightness by this many (signed) steps.
     Step(i32),
-    /// Set brightness to this percent.
-    Set(i32),
+    /// Set brightness to this validated percent.
+    Set(Brightness),
     Lock,
     /// Even out linked monitors at their average brightness.
     Sync,
@@ -53,7 +55,7 @@ pub enum Action {
 
 impl Action {
     /// A motion `count` times.
-    fn motion(key: Key, count: i32) -> Option<Self> {
+    const fn motion(key: Key, count: i32) -> Option<Self> {
         match key {
             Key::Char('h') | Key::Left => Some(Self::Select(-count)),
             Key::Char('l') | Key::Right => Some(Self::Select(count)),
@@ -63,7 +65,7 @@ impl Action {
         }
     }
 
-    fn command(key: Key) -> Option<Self> {
+    const fn command(key: Key) -> Option<Self> {
         match key {
             Key::Char('s') => Some(Self::Lock),
             Key::Char('=') => Some(Self::Sync),
@@ -76,9 +78,12 @@ impl Action {
     }
 }
 
-#[derive(Debug, Default)]
+/// Zero-allocation stack state machine for vim-style count prefixes and keys.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VimKeys {
-    count: String,
+    /// Up to 3 ASCII digits stored inline.
+    digits: [u8; 3],
+    len: u8,
     g: bool,
 }
 
@@ -102,57 +107,114 @@ impl VimKeys {
     pub const HELP_LINE: &str =
         "←→ select · ↑↓ brightness · s link · p presets · ? more keys · q quit";
 
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new() -> Self {
+        Self {
+            digits: [0; 3],
+            len: 0,
+            g: false,
+        }
     }
 
-    /// Keys typed so far for an unfinished command (vim's showcmd).
+    pub const fn has_pending(&self) -> bool {
+        self.len > 0 || self.g
+    }
+
+    /// Keys typed so far for an unfinished command (vim's `showcmd`).
     pub fn pending(&self) -> String {
-        format!("{}{}", self.count, if self.g { "g" } else { "" })
+        let mut out = String::with_capacity(usize::from(self.len) + usize::from(self.g));
+        for &b in &self.digits[..usize::from(self.len)] {
+            out.push(char::from(b));
+        }
+        if self.g {
+            out.push('g');
+        }
+        out
     }
 
-    pub fn reset(&mut self) {
-        self.count.clear();
+    pub const fn reset(&mut self) {
+        self.len = 0;
         self.g = false;
     }
 
+    const fn count(self) -> Option<i32> {
+        if self.len == 0 {
+            return None;
+        }
+        let mut acc = 0i32;
+        let mut i = 0usize;
+        while i < self.len as usize {
+            acc = acc * 10 + (self.digits[i] - b'0') as i32;
+            i += 1;
+        }
+        Some(acc)
+    }
+
     /// Handle one key; `None` means the key is not ours.
-    pub fn feed(&mut self, key: Key) -> Option<Action> {
-        let count: Option<i32> = self.count.parse().ok();
+    pub const fn feed(&mut self, key: Key) -> Option<Action> {
+        let count = self.count();
 
         if let Key::Char(digit @ '0'..='9') = key
             && !self.g
         {
-            if digit == '0' && self.count.is_empty() {
+            if digit == '0' && self.len == 0 {
                 self.reset();
                 return None;
             }
 
-            if self.count.len() < 3 {
-                self.count.push(digit);
+            if (self.len as usize) < self.digits.len() {
+                self.digits[self.len as usize] = digit as u8;
+                self.len += 1;
             }
 
             return Some(Action::Pending);
         }
 
-        if key == Key::Char('g') {
+        if let Key::Char('g') = key {
             if self.g {
                 self.reset();
-                return Some(Action::Set(count.map_or(100, |n| n.min(100))));
+                let target = match count {
+                    Some(n) => Brightness::clamped(n),
+                    None => Brightness::MAX,
+                };
+                return Some(Action::Set(target));
             }
 
             self.g = true;
             return Some(Action::Pending);
         }
 
-        let had_pending = !self.pending().is_empty();
+        let had_pending = self.has_pending();
         self.reset();
 
         match key {
-            Key::Escape => had_pending.then_some(Action::Pending),
-            Key::Char('G') => Some(Action::Set(count.map_or(0, |n| n.min(100)))),
-            Key::Char('%') => count.map(|n| Action::Set(n.min(100))),
-            _ => Action::motion(key, count.unwrap_or(1)).or_else(|| Action::command(key)),
+            Key::Escape => {
+                if had_pending {
+                    Some(Action::Pending)
+                } else {
+                    None
+                }
+            }
+            Key::Char('G') => {
+                let target = match count {
+                    Some(n) => Brightness::clamped(n),
+                    None => Brightness::MIN,
+                };
+                Some(Action::Set(target))
+            }
+            Key::Char('%') => match count {
+                Some(n) => Some(Action::Set(Brightness::clamped(n))),
+                None => None,
+            },
+            _ => {
+                let n = match count {
+                    Some(c) => c,
+                    None => 1,
+                };
+                match Action::motion(key, n) {
+                    Some(action) => Some(action),
+                    None => Action::command(key),
+                }
+            }
         }
     }
 }
@@ -175,11 +237,20 @@ mod tests {
 
     #[test]
     fn sets_levels() {
-        assert_eq!(feed("70%").last(), Some(&Some(Action::Set(70))));
-        assert_eq!(feed("gg").last(), Some(&Some(Action::Set(100))));
-        assert_eq!(feed("40gg").last(), Some(&Some(Action::Set(40))));
-        assert_eq!(feed("G").last(), Some(&Some(Action::Set(0))));
-        assert_eq!(feed("999%").last(), Some(&Some(Action::Set(100))));
+        assert_eq!(
+            feed("70%").last(),
+            Some(&Some(Action::Set(Brightness::clamped(70))))
+        );
+        assert_eq!(feed("gg").last(), Some(&Some(Action::Set(Brightness::MAX))));
+        assert_eq!(
+            feed("40gg").last(),
+            Some(&Some(Action::Set(Brightness::clamped(40))))
+        );
+        assert_eq!(feed("G").last(), Some(&Some(Action::Set(Brightness::MIN))));
+        assert_eq!(
+            feed("999%").last(),
+            Some(&Some(Action::Set(Brightness::MAX)))
+        );
         assert_eq!(feed("%"), vec![None]);
     }
 

@@ -16,14 +16,17 @@
 
 //! What a UI reads from the controller to draw itself.
 
-use crate::monitors::Display;
+use std::sync::Arc;
 
-#[derive(Debug, Clone)]
+use crate::monitors::Display;
+use crate::types::{Brightness, BusId};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonitorView {
-    pub display: Display,
-    pub bus: u32,
+    pub display: Arc<Display>,
+    pub bus: BusId,
     /// Pending target if any, else the last read.
-    pub value: Option<i32>,
+    pub value: Option<Brightness>,
     /// A change is waiting to be written or being written.
     pub busy: bool,
     pub selected: bool,
@@ -35,13 +38,25 @@ impl MonitorView {
         let busy = if self.busy { " …" } else { "" };
 
         match self.value {
-            Some(value) => format!("{value}%{busy}"),
+            Some(value) => format!("{value}{busy}"),
             None => format!("n/a{busy}"),
         }
     }
+
+    /// Plain percentage without trailing ellipsis, e.g. `75%` or `n/a`.
+    pub fn compact_level_text(&self) -> String {
+        match self.value {
+            Some(value) => value.to_string(),
+            None => "n/a".to_owned(),
+        }
+    }
+
+    pub const fn is_dark(&self) -> bool {
+        matches!(self.value, Some(v) if v.is_dark())
+    }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
     pub detected: bool,
     pub locked: bool,
@@ -54,6 +69,11 @@ impl View {
     /// Linked monitors that are not all at the same brightness.
     pub fn can_sync(&self) -> bool {
         self.locked && self.monitors.windows(2).any(|w| w[0].value != w[1].value)
+    }
+
+    /// True if all detected monitors match `level`.
+    pub fn all_at(&self, level: Brightness) -> bool {
+        !self.monitors.is_empty() && self.monitors.iter().all(|m| m.value == Some(level))
     }
 
     /// What to show instead of the monitors, while there are none.

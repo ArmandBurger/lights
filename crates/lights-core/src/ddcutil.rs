@@ -14,44 +14,83 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-//! Running the `ddcutil` program.
+//! Running the `ddcutil` program with per-bus serialization.
 
 use std::collections::HashMap;
-use std::fmt;
 use std::process::Command;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DdcError(pub String);
+pub use crate::error::DdcError;
+use crate::types::BusId;
 
-impl fmt::Display for DdcError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+/// Format a `u32` onto a small stack buffer without heap allocation.
+struct StackU32 {
+    buf: [u8; 10],
+    start: usize,
+}
+
+impl StackU32 {
+    fn new(mut n: u32) -> Self {
+        let mut buf = [b'0'; 10];
+        let mut i = buf.len();
+        if n == 0 {
+            i -= 1;
+        } else {
+            while n > 0 {
+                i -= 1;
+                buf[i] = b'0' + (n % 10) as u8;
+                n /= 10;
+            }
+        }
+        Self { buf, start: i }
+    }
+
+    fn as_str(&self) -> &str {
+        // Digits in `buf[start..]` are strictly ASCII `'0'..='9'`.
+        std::str::from_utf8(&self.buf[self.start..]).unwrap_or("0")
     }
 }
 
-impl std::error::Error for DdcError {}
-
-/// Run ddcutil and return its stdout and stderr, trimmed.
+/// Run `ddcutil` and return its trimmed stdout/stderr output.
 pub(crate) fn run(args: &[&str]) -> Result<String, DdcError> {
-    let output = Command::new("ddcutil")
-        .args(args)
-        .output()
-        .map_err(|e| DdcError(format!("cannot run ddcutil ({e}); is ddcutil installed?")))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    Ok(format!("{stdout}\n{stderr}").trim().to_owned())
+    run_command(Command::new("ddcutil").args(args))
+}
+
+fn run_command(cmd: &mut Command) -> Result<String, DdcError> {
+    let output = cmd.output().map_err(|e| DdcError::SpawnFailed {
+        message: e.to_string(),
+    })?;
+
+    Ok(combine_output(&output.stdout, &output.stderr))
+}
+
+fn combine_output(stdout: &[u8], stderr: &[u8]) -> String {
+    let out = String::from_utf8_lossy(stdout);
+    let err = String::from_utf8_lossy(stderr);
+    let out = out.trim();
+    let err = err.trim();
+
+    match (out.is_empty(), err.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => out.to_owned(),
+        (true, false) => err.to_owned(),
+        (false, false) => {
+            let mut combined = String::with_capacity(out.len() + 1 + err.len());
+            combined.push_str(out);
+            combined.push('\n');
+            combined.push_str(err);
+            combined
+        }
+    }
 }
 
 // One ddcutil call per bus at a time: overlapping calls on the same bus
 // (e.g. a background read during a write) make the monitor drop commands.
-static BUS_LOCKS: LazyLock<Mutex<HashMap<u32, Arc<Mutex<()>>>>> = LazyLock::new(Mutex::default);
+static BUS_LOCKS: LazyLock<Mutex<HashMap<BusId, Arc<Mutex<()>>>>> = LazyLock::new(Mutex::default);
 
-/// Run ddcutil against one I2C bus (`ddcutil --bus N ...`).
-pub(crate) fn run_on_bus(bus: u32, args: &[&str]) -> Result<String, DdcError> {
-    let bus_arg = bus.to_string();
-    let mut full = vec!["--bus", bus_arg.as_str()];
-    full.extend_from_slice(args);
+/// Run `ddcutil` against one I2C bus (`ddcutil --bus N ...`).
+pub(crate) fn run_on_bus(bus: BusId, args: &[&str]) -> Result<String, DdcError> {
+    let bus_arg = StackU32::new(bus.get());
     let lock = BUS_LOCKS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -59,5 +98,31 @@ pub(crate) fn run_on_bus(bus: u32, args: &[&str]) -> Result<String, DdcError> {
         .or_default()
         .clone();
     let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
-    run(&full)
+    run_command(
+        Command::new("ddcutil")
+            .arg("--bus")
+            .arg(bus_arg.as_str())
+            .args(args),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stack_u32_formats_without_heap() {
+        assert_eq!(StackU32::new(0).as_str(), "0");
+        assert_eq!(StackU32::new(8).as_str(), "8");
+        assert_eq!(StackU32::new(1024).as_str(), "1024");
+        assert_eq!(StackU32::new(u32::MAX).as_str(), "4294967295");
+    }
+
+    #[test]
+    fn combines_streams_without_extra_newlines() {
+        assert_eq!(combine_output(b"", b""), "");
+        assert_eq!(combine_output(b"  ok\n", b""), "ok");
+        assert_eq!(combine_output(b"", b"  warn \n"), "warn");
+        assert_eq!(combine_output(b"out\n", b"err\n"), "out\nerr");
+    }
 }

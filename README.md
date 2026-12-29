@@ -2,8 +2,8 @@
 
 A brightness controller for monitors, driven over `ddcutil` (VCP code
 `0x10`, 0–100 scale). One Rust binary provides a small CLI, an interactive
-terminal UI (ratatui) and a GTK 4 desktop UI, both fully keyboard-driven with
-vim-style keys.
+terminal UI (ratatui) and a fullscreen transparent Iced desktop overlay
+(`tiny-skia`), both fully keyboard-driven with vim-style keys.
 
 ## Installation
 
@@ -16,25 +16,24 @@ and install it:
 sudo apt install ./lights_*_amd64.deb
 ```
 
-apt pulls in `ddcutil` and GTK 4. The package puts `lights` and `lights-gui`
-in `/usr/bin`, which is already on your `PATH`, so `lights` works from any
-terminal (`lights up`, `lights preset night`, …). It also adds *lights* to
-the app menu and installs the Cinnamon panel applet. ddcutil gives the
-logged-in user access to the monitors, so nothing else needs setting up.
-`sudo apt remove lights` uninstalls it; your presets in
+apt pulls in `ddcutil`. The desktop overlay is self-contained (Iced with
+`tiny-skia` software rendering, no GTK runtime required). The package puts
+`lights` and `lights-gui` in `/usr/bin`, which is already on your `PATH`, so
+`lights` works from any terminal (`lights up`, `lights preset night`, …). It
+also adds *lights* to the app menu and installs the Cinnamon panel applet.
+ddcutil gives the logged-in user access to the monitors, so nothing else
+needs setting up. `sudo apt remove lights` uninstalls it; your presets in
 `~/.config/lights/config.toml` are kept.
 
 ### From source
 
 Runtime requirements: `ddcutil` (≥ 1.4.1) with your monitors reachable on
-their I2C/EDID DDC bus (e.g. `/dev/i2c-8`, `/dev/i2c-10`), and GTK 4 for the
-desktop UI (preinstalled on GNOME, Cinnamon and most desktops).
+their I2C/EDID DDC bus (e.g. `/dev/i2c-8`, `/dev/i2c-10`).
 
-Building needs Rust (≥ 1.92, e.g. via [rustup](https://rustup.rs)) and the
-GTK 4 development files:
+Building needs Rust (≥ 1.92, e.g. via [rustup](https://rustup.rs)):
 
 ```bash
-sudo apt install ddcutil libgtk-4-dev build-essential   # Debian / Ubuntu / Mint
+sudo apt install ddcutil build-essential   # Debian / Ubuntu / Mint
 cargo install --locked --path crates/lights
 ```
 
@@ -42,9 +41,9 @@ This installs `lights` and `lights-gui` into `~/.cargo/bin` (on your `PATH`
 once rustup is set up), without the app menu entry or the applet. `--locked`
 builds exactly the dependency versions recorded in `Cargo.lock` (direct
 dependencies are also pinned to exact versions in `Cargo.toml`); without it,
-`cargo install` would resolve newer ones. The icons and
-licence texts are compiled into the binary, so it can be copied anywhere.
-For a terminal-only build without GTK:
+`cargo install` would resolve newer ones. The SVG icons and licence texts are
+compiled directly into the binary, so it can be copied anywhere.
+For a terminal-only build without the Iced desktop UI:
 
 ```bash
 cargo install --locked --path crates/lights --no-default-features --features tui
@@ -93,35 +92,32 @@ lights down 1 5
 
 An unknown target prints a clean `error: unknown target '...'` (exit 1).
 
-## Desktop UI (`lights gui`) and TUI (`lights tui`)
+## Desktop Overlay (`lights gui`) and TUI (`lights tui`)
 
-Both show each monitor as a screen, side by side, with its name and info
-underneath (model, brightness, display number, connector, I2C bus), and
-share the same behaviour and keys.
+`lights gui` opens a borderless, transparent, always-on-top fullscreen overlay
+with a compact dark floating HUD centered over a dimmed scrim. Clicking outside
+the card, pressing `Esc` / `q`, or launching `lights-gui` a second time (for
+example via a global shortcut) toggles the overlay closed and flushes any
+pending brightness writes in parallel.
 
 **Layout:** monitors are arranged in the most square grid that fits them,
 up to 4×4 — 1 → 1×1, 2 → 2×1, 3–4 → 2×2, 5–6 → 3×2, 7–9 → 3×3,
-10–12 → 4×3, 13–16 → 4×4. Beyond 16, the first 16 are shown. The desktop
-window asks for a size that fits the grid (capped to 90% of the screen) and
-the screens scale with the window; in the TUI they scale with the terminal,
-switching to smaller − / + glyphs when space is tight.
+10–12 → 4×3, 13–16 → 4×4. Beyond 16, the first 16 are shown.
 
-**Mouse:** click the left half of a screen (**−**) or the right half (**+**)
-to step its brightness by **5**. Off-grid values settle on the next multiple
-of 5 first: 74 → 75 → 80 going up, 74 → 70 → 65 going down. Clicking a
-screen also selects it.
+**Mouse:** in the desktop overlay, drag a monitor's slider for smooth 1%
+control, click **−** / **+** or scroll over a tile to step by **5%** (snapping
+to multiples of 5), or click the brightness icon on the left of a monitor tile
+to toggle that display dark (**0%**) and restore its previous level. In the
+TUI, click the left (**−**) or right (**+**) half of a screen to step by **5**.
 
-**Link:** the *Separate / Linked* button (or `s`) links the monitors: every
-change, by mouse or keyboard, moves all of them together. The differences
-they had when linked are kept. If one monitor is 10% dimmer than another, it
-stays 10% dimmer. A monitor pushed against 0% or 100% waits there and gets
-its difference back on the way out. While linked and not all at the same level, *Sync* (or `=`) sets them
-all to their average, on the 5% grid with halves rounding up (82% and 70%
-→ 76% → 75%), and keeps them even from then on.
+**Link:** the link icon button (or `s`) links the monitors: every change, by
+mouse or keyboard, moves all of them together while preserving their relative
+differences. While linked and uneven, *Sync* (or `=`) sets them all to their
+average on the 5% grid with halves rounding up.
 
 **Presets:** named levels such as *day* or *night* that set every monitor
-at once. They are kept in `~/.config/lights/config.toml`
-(`$XDG_CONFIG_HOME` is honoured):
+at once, stored in `~/.config/lights/config.toml` (`$XDG_CONFIG_HOME` is
+honoured):
 
 ```toml
 [presets]
@@ -131,16 +127,15 @@ night = 30
 dark = 10
 ```
 
-Until the file exists, these defaults are used. Edit the file by hand (the
-TUI's `p` list reads it each time it opens), or use the desktop UI's
-*Presets* button to add, change and delete presets. It keeps your comments
-and layout. A preset sets every monitor to exactly its level, so a link
-carries on with the monitors even.
+Until the file exists, these defaults are used. The desktop overlay shows
+compact one-click percentage buttons along the bottom of the card (`+` toggles
+inline add/delete, preserving comments and layout in `config.toml`), and `p`
+enables `1`–`9` keyboard quick-pick in both UIs.
 
-Values refresh automatically every 1.5 s in the background. Input updates
-the screen immediately; the monitor is written once input on it has been
-quiet for 300 ms (debounce), so a burst of input costs a single ddcutil
-call. Pending changes are still written if you quit within that window.
+Values refresh automatically every 1.5 s in the background. Input updates the
+screen immediately; a single deadline-driven debounce scheduler writes once
+input has been quiet for 300 ms, so even a rapid 1% slider drag costs a single
+`ddcutil` call. Pending changes are flushed in parallel on quit.
 
 To try either UI without touching real monitors, set
 `LIGHTS_FAKE_MONITORS=N` to show N simulated monitors.
@@ -239,8 +234,8 @@ lights/
     │       ├── keys.rs        # vim-style key handling shared by both UIs
     │       └── legal.rs       # copyright, licence and notice texts
     ├── lights-tui/          # ratatui + crossterm terminal UI
-    ├── lights-gui/          # GTK 4 desktop UI
-    │   └── assets/          # style.css and Fluent UI System Icons (MIT), compiled in
+    ├── lights-gui/          # Iced (tiny-skia) fullscreen transparent overlay UI
+    │   └── assets/          # Fluent UI System Icons (MIT), embedded via include_bytes!
     └── lights/              # the `lights` and `lights-gui` binaries (clap CLI),
                              # .deb packaging and the desktop entry
 applet/
@@ -251,8 +246,9 @@ Run the tests with `cargo test --locked --workspace`.
 
 ## Roadmap
 
-Done: brightness CLI, interactive TUI and GTK 4 desktop UI, in Rust;
-relative linking, presets, a Cinnamon panel applet and a `.deb` package.
+Done: brightness CLI, interactive TUI and Iced fullscreen overlay desktop UI,
+in Rust; relative linking, presets, per-display dark toggle, single-instance
+hotkey toggling, a Cinnamon panel applet and a `.deb` package.
 
 ## License
 

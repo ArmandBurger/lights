@@ -20,6 +20,7 @@
 use std::path::Path;
 
 use lights_core::config::Preset;
+use lights_core::types::Brightness;
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Margin, Rect};
@@ -36,7 +37,7 @@ pub(crate) enum Pick {
     Keep,
     Close,
     /// Set every monitor to this level.
-    Apply(i32),
+    Apply(Brightness),
 }
 
 pub(crate) struct PresetPicker {
@@ -46,7 +47,7 @@ pub(crate) struct PresetPicker {
 }
 
 impl PresetPicker {
-    pub fn new(presets: Vec<Preset>, file: &Path) -> Self {
+    pub(crate) fn new(presets: Vec<Preset>, file: &Path) -> Self {
         let file = file.display().to_string();
 
         let file = match std::env::var("HOME") {
@@ -63,13 +64,13 @@ impl PresetPicker {
         }
     }
 
-    pub fn pick(&self, index: usize) -> Pick {
+    pub(crate) fn pick(&self, index: usize) -> Pick {
         self.presets
             .get(index)
             .map_or(Pick::Keep, |p| Pick::Apply(p.level))
     }
 
-    pub fn on_key(&mut self, code: KeyCode) -> Pick {
+    pub(crate) fn on_key(&mut self, code: KeyCode) -> Pick {
         let count = self.presets.len();
 
         match code {
@@ -90,7 +91,7 @@ impl PresetPicker {
         Pick::Keep
     }
 
-    pub fn draw(&self, frame: &mut Frame, hits: &mut Hits, hover: Option<Hit>) {
+    pub(crate) fn draw(&self, frame: &mut Frame, hits: &mut Hits, hover: Option<Hit>) {
         let footer = format!(" edit {} ", self.file);
         let names = self.presets.iter().map(|p| p.name.chars().count());
         let rows = names.clone().map(|name| name + 12);
@@ -146,7 +147,8 @@ impl PresetPicker {
             };
             let text = format!(
                 "{number}  {:<name_width$}  {:>3}%",
-                preset.name, preset.level
+                preset.name,
+                preset.level.get()
             );
 
             let style = if i == self.selected {

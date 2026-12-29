@@ -164,11 +164,10 @@ impl App {
 
     fn handle(&mut self, event: Event) {
         match event {
-            Event::Changed => {}
             Event::Report(message) => self.toast = Some(Toast::new(message)),
             Event::Input(Input::Key(key)) if key.kind != KeyEventKind::Release => self.on_key(key),
             Event::Input(Input::Mouse(mouse)) => self.on_mouse(mouse),
-            Event::Input(_) => {}
+            Event::Changed | Event::Input(_) => {}
         }
     }
 
@@ -228,9 +227,9 @@ impl App {
             Action::Sync => c.sync(),
             Action::Presets => match Config::load() {
                 Ok(config) => {
-                    self.picker = Some(PresetPicker::new(config.presets(), config.file()))
+                    self.picker = Some(PresetPicker::new(config.presets(), config.file()));
                 }
-                Err(e) => self.toast = Some(Toast::new(e)),
+                Err(e) => self.toast = Some(Toast::new(e.to_string())),
             },
             Action::Reload => c.reload(),
             Action::Help => {
@@ -321,6 +320,7 @@ mod tests {
     use super::*;
     use lights_core::backend::Fake;
     use lights_core::config::Preset;
+    use lights_core::types::{Brightness, BusId};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::KeyEventState;
@@ -393,18 +393,28 @@ mod tests {
         assert!(screen.contains("display 2 · card0-DP-2 · i2c-101"));
         assert!(screen.contains("██████████"));
 
-        click(&mut app, Hit::Step { bus: 101, steps: 1 });
+        click(
+            &mut app,
+            Hit::Step {
+                bus: BusId::new(101),
+                steps: 1,
+            },
+        );
         let screen = render(&mut app, 120, 34);
         assert!(screen.contains("Fake Monitor 2  40% …"), "{screen}");
         click(
             &mut app,
             Hit::Step {
-                bus: 100,
+                bus: BusId::new(100),
                 steps: -1,
             },
         );
-        assert_eq!(app.controller.view().monitors[0].value, Some(15));
+        assert_eq!(
+            app.controller.view().monitors[0].value,
+            Some(Brightness::clamped(15))
+        );
         assert!(app.controller.view().monitors[0].selected);
+        app.controller.shutdown();
     }
 
     #[test]
@@ -415,16 +425,23 @@ mod tests {
         key(&mut app, '0');
         assert!(render(&mut app, 100, 30).ends_with("  70"));
         key(&mut app, '%');
-        assert_eq!(app.controller.view().monitors[0].value, Some(70));
+        assert_eq!(
+            app.controller.view().monitors[0].value,
+            Some(Brightness::clamped(70))
+        );
         key(&mut app, 'w');
         let screen = render(&mut app, 100, 30);
         assert!(screen.contains("Warranty") && screen.contains("15. Disclaimer of Warranty."));
         key(&mut app, 'j'); // scrolls the overlay, not the brightness
-        assert_eq!(app.controller.view().monitors[0].value, Some(70));
+        assert_eq!(
+            app.controller.view().monitors[0].value,
+            Some(Brightness::clamped(70))
+        );
         key(&mut app, 'q');
         assert!(app.overlay.is_none() && !app.quit);
         key(&mut app, 'q');
         assert!(app.quit);
+        app.controller.shutdown();
     }
 
     #[test]
@@ -433,11 +450,11 @@ mod tests {
         let presets = vec![
             Preset {
                 name: "day".to_owned(),
-                level: 80,
+                level: Brightness::clamped(80),
             },
             Preset {
                 name: "night".to_owned(),
-                level: 30,
+                level: Brightness::clamped(30),
             },
         ];
         app.picker = Some(PresetPicker::new(presets, Path::new("/tmp/config.toml")));
@@ -447,7 +464,10 @@ mod tests {
 
         key(&mut app, 'j');
         key(&mut app, 'j');
-        assert_eq!(app.controller.view().monitors[0].value, Some(20));
+        assert_eq!(
+            app.controller.view().monitors[0].value,
+            Some(Brightness::clamped(20))
+        );
         key(&mut app, ' '); // j wraps back to day
         assert!(app.picker.is_none());
         let values: Vec<_> = app
@@ -457,7 +477,11 @@ mod tests {
             .iter()
             .map(|m| m.value)
             .collect();
-        assert_eq!(values, [Some(80), Some(80)]);
+        assert_eq!(
+            values,
+            [Some(Brightness::clamped(80)), Some(Brightness::clamped(80))]
+        );
+        app.controller.shutdown();
     }
 
     #[test]

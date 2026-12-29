@@ -17,74 +17,93 @@
 //! The brightness state behind the controller's mutex.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Instant;
 
 use crate::monitors::Display;
+use crate::types::{Brightness, BusId};
 
 use super::link::Link;
 
 /// Bus -> brightness (`None`: unreadable).
-pub(super) type Readings = HashMap<u32, Option<i32>>;
+pub(super) type Readings = HashMap<BusId, Option<Brightness>>;
 
 #[derive(Default)]
 pub(super) struct State {
-    /// Addressable displays only.
-    pub displays: Vec<Display>,
+    /// Addressable displays only, shared via `Arc` so `Controller::view`
+    /// snapshots perform zero per-display string allocations.
+    pub displays: Vec<Arc<Display>>,
     pub detected: bool,
     pub layout: u64,
     pub selected: usize,
     pub link: Option<Link>,
     pub values: Readings,
     /// Targets waiting to be written.
-    pub pending: HashMap<u32, i32>,
-    /// Buses whose writer is running.
-    pub writing: HashSet<u32>,
-    /// Buses whose debounce is running. A debounce must still hold its
-    /// bus's token when it elapses, so one replaced by newer input does
-    /// nothing.
-    pub timers: HashSet<u32>,
-    pub tokens: HashMap<u32, u64>,
+    pub pending: HashMap<BusId, Brightness>,
+    /// Buses whose writer thread is currently active.
+    pub writing: HashSet<BusId>,
+    /// Per-bus debounce deadline driven by the single scheduler thread.
+    pub deadlines: HashMap<BusId, Instant>,
+    /// Whether the single debounce scheduler thread has been started.
+    pub debounce_started: bool,
+    /// Signals background scheduler & polling loops to exit cleanly.
+    pub stopped: bool,
     /// Bumped per completed write so reads that started earlier are dropped.
-    pub write_gen: HashMap<u32, u64>,
+    pub write_gen: HashMap<BusId, u64>,
+    /// Last non-zero brightness per bus before toggling dark (0%).
+    pub saved_before_dark: HashMap<BusId, Brightness>,
 }
 
-pub(super) fn bus_of(d: &Display) -> u32 {
+pub(super) fn bus_of(d: &Display) -> BusId {
     d.bus().expect("only addressable displays are kept")
 }
 
 impl State {
-    pub fn shown(&self, bus: u32) -> Option<i32> {
+    pub(super) fn shown(&self, bus: BusId) -> Option<Brightness> {
         self.pending
             .get(&bus)
             .copied()
             .or_else(|| self.values.get(&bus).copied().flatten())
     }
 
-    pub fn buses(&self) -> Vec<u32> {
-        self.displays.iter().map(bus_of).collect()
+    pub(super) fn buses(&self) -> Vec<BusId> {
+        self.displays.iter().map(|d| bus_of(d)).collect()
     }
 
     /// The selected monitor's bus; there must be at least one monitor.
-    pub fn selected_bus(&self) -> u32 {
+    pub(super) fn selected_bus(&self) -> BusId {
         bus_of(&self.displays[self.selected])
     }
 
-    pub fn busy(&self, bus: u32) -> bool {
+    pub(super) fn busy(&self, bus: BusId) -> bool {
         self.pending.contains_key(&bus) || self.writing.contains(&bus)
     }
 
-    pub fn write_gen(&self, bus: u32) -> u64 {
+    pub(super) fn write_gen(&self, bus: BusId) -> u64 {
         self.write_gen.get(&bus).copied().unwrap_or(0)
     }
 
-    pub fn label(&self, bus: u32) -> String {
+    pub(super) fn label(&self, bus: BusId) -> String {
         self.displays
             .iter()
             .find(|d| d.bus() == Some(bus))
-            .map_or_else(|| "?".to_owned(), Display::label)
+            .map_or_else(|| "?".to_owned(), |d| d.label())
+    }
+
+    pub(super) fn model_name(&self, bus: BusId) -> String {
+        self.displays
+            .iter()
+            .find(|d| d.bus() == Some(bus))
+            .map_or_else(|| "display".to_owned(), |d| d.model_name().to_owned())
+    }
+
+    /// Earliest pending debounce deadline, if any.
+    pub(super) fn next_deadline(&self) -> Option<Instant> {
+        self.deadlines.values().copied().min()
     }
 
     /// Readings, unless the bus has a write queued or running.
-    pub fn apply_reads(&mut self, values: Readings) {
+    pub(super) fn apply_reads(&mut self, values: Readings) {
         for (bus, value) in values {
             if !self.busy(bus) {
                 self.values.insert(bus, value);

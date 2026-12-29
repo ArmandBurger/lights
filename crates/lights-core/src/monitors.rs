@@ -16,7 +16,7 @@
 
 //! Monitors as reported by `ddcutil detect`.
 //!
-//! The `--display N` index accepted by ddcutil equals the `Display N` label
+//! The `--display N` index accepted by `ddcutil` equals the `Display N` label
 //! printed by `ddcutil detect` for every monitor whose DDC link is currently
 //! up. A monitor whose DDC link is down prints `Invalid display` (no number)
 //! and is not addressable.
@@ -26,6 +26,7 @@
 //! probe and is roughly twice as fast per call.
 
 use crate::ddcutil::{self, DdcError};
+use crate::types::BusId;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Display {
@@ -38,10 +39,10 @@ pub struct Display {
 }
 
 impl Display {
-    /// Bus number for `ddcutil --bus`, e.g. 8 for `/dev/i2c-8`.
-    pub fn bus(&self) -> Option<u32> {
+    /// Bus number for `ddcutil --bus`, e.g. `BusId(8)` for `/dev/i2c-8`.
+    pub fn bus(&self) -> Option<BusId> {
         let (_, number) = self.i2c_bus.rsplit_once("i2c-")?;
-        number.parse().ok()
+        number.parse().ok().map(BusId::new)
     }
 
     pub fn addressable(&self) -> bool {
@@ -65,10 +66,20 @@ impl Display {
         }
     }
 
-    /// e.g. `display 1 · card1-HDMI-A-2 · i2c-8`.
+    /// Full caption, e.g. `display 1 · card1-HDMI-A-2 · i2c-8`.
     pub fn summary(&self) -> String {
         format!(
             "display {} · {} · {}",
+            self.label(),
+            self.connector,
+            self.bus_name()
+        )
+    }
+
+    /// Compact caption for tight UI cards, e.g. `#1 · card1-HDMI-A-2 · i2c-8`.
+    pub fn compact_summary(&self) -> String {
+        format!(
+            "#{} · {} · {}",
             self.label(),
             self.connector,
             self.bus_name()
@@ -85,6 +96,7 @@ pub fn detect() -> Result<Vec<Display>, DdcError> {
 }
 
 /// The text after `key` and at least one space, if the line contains `key`.
+#[inline]
 fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let (_, rest) = line.split_once(key)?;
     rest.starts_with(char::is_whitespace).then(|| rest.trim())
@@ -92,15 +104,17 @@ fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 
 /// Parse the output of `ddcutil detect`.
 pub fn parse(text: &str) -> Vec<Display> {
-    let mut displays: Vec<Display> = Vec::new();
+    let mut displays = Vec::with_capacity(4);
 
     for line in text.lines() {
         let s = line.trim();
 
         if let Some(rest) = s.strip_prefix("Display ") {
-            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            let digit_len = rest.bytes().take_while(u8::is_ascii_digit).count();
 
-            if let Ok(index) = digits.parse() {
+            if digit_len > 0
+                && let Ok(index) = rest[..digit_len].parse()
+            {
                 displays.push(Display {
                     index: Some(index),
                     ..Display::default()
@@ -124,13 +138,19 @@ pub fn parse(text: &str) -> Vec<Display> {
         };
 
         if let Some(v) = field(s, "I2C bus:") {
-            current.i2c_bus = v.split_whitespace().next().unwrap_or_default().to_owned();
+            v.split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .clone_into(&mut current.i2c_bus);
         } else if let Some(v) = field(s, "DRM connector:") {
-            current.connector = v.split_whitespace().next().unwrap_or_default().to_owned();
+            v.split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .clone_into(&mut current.connector);
         } else if let Some(v) = field(s, "Mfg id:") {
-            current.mfg = v.to_owned();
+            v.clone_into(&mut current.mfg);
         } else if let Some(v) = field(s, "Model:") {
-            current.model = v.to_owned();
+            v.clone_into(&mut current.model);
         } else if s.contains("DDC communication failed") {
             current.ddc_failed = true;
         }
@@ -174,8 +194,9 @@ Display 2
 
         let dell = &displays[0];
         assert_eq!(dell.index, Some(1));
-        assert_eq!(dell.bus(), Some(8));
+        assert_eq!(dell.bus(), Some(BusId::new(8)));
         assert_eq!(dell.summary(), "display 1 · card1-HDMI-A-2 · i2c-8");
+        assert_eq!(dell.compact_summary(), "#1 · card1-HDMI-A-2 · i2c-8");
         assert_eq!(dell.connector, "card1-HDMI-A-2");
         assert_eq!(dell.mfg, "DEL - Dell Inc.");
         assert_eq!(dell.model, "DELL SE2219H");
@@ -187,6 +208,6 @@ Display 2
         assert!(!down.addressable());
 
         assert_eq!(displays[2].model, "MAG 276CXF");
-        assert_eq!(displays[2].bus(), Some(10));
+        assert_eq!(displays[2].bus(), Some(BusId::new(10)));
     }
 }

@@ -15,17 +15,20 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 //! Everything the lights CLI, TUI and desktop UI share: monitor detection
-//! and brightness over `ddcutil`, the controller holding brightness state,
-//! the vim-style key handling, the user's config and the licence texts.
+//! and brightness over `ddcutil`, strong domain types, typed errors, the
+//! controller holding brightness state, vim-style key handling, config and
+//! licence texts.
 
 pub mod backend;
 pub mod brightness;
 pub mod config;
 pub mod controller;
 pub mod ddcutil;
+pub mod error;
 pub mod grid;
 pub mod keys;
 pub mod legal;
 pub mod monitors;
+pub mod types;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

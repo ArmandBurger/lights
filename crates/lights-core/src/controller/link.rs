@@ -18,50 +18,54 @@
 
 use std::collections::HashMap;
 
-use crate::brightness;
+use crate::types::{Brightness, BusId};
 
 pub(super) struct Link {
     /// The reference brightness. It may lie past 0 or 100, so a monitor
     /// pushed against a limit gets its offset back on the way out.
     level: i32,
     /// Bus -> brightness relative to `level`.
-    offsets: HashMap<u32, i32>,
+    offsets: HashMap<BusId, i32>,
 }
 
 impl Link {
     /// Link monitors at their current `values`, measured from `level`.
-    pub fn new(values: impl IntoIterator<Item = (u32, i32)>, level: i32) -> Self {
+    pub(super) fn new(
+        values: impl IntoIterator<Item = (BusId, Brightness)>,
+        level: Brightness,
+    ) -> Self {
+        let base = level.as_i32();
         Self {
-            level,
+            level: base,
             offsets: values
                 .into_iter()
-                .map(|(bus, value)| (bus, value - level))
+                .map(|(bus, value)| (bus, value.as_i32() - base))
                 .collect(),
         }
     }
 
-    fn offset(&self, bus: u32) -> i32 {
+    fn offset(&self, bus: BusId) -> i32 {
         self.offsets.get(&bus).copied().unwrap_or(0)
     }
 
-    /// `bus`'s brightness before clamping to 0-100.
-    pub fn unclamped(&self, bus: u32) -> i32 {
+    /// `bus`'s brightness before clamping to `0..=100`.
+    pub(super) fn unclamped(&self, bus: BusId) -> i32 {
         self.level + self.offset(bus)
     }
 
     /// Move everything so `bus` is at `value`, stopping once every monitor
     /// is at 0 (or 100).
-    pub fn move_to(&mut self, bus: u32, value: i32) {
+    pub(super) fn move_to(&mut self, bus: BusId, value: i32) {
         let lowest = -self.offsets.values().copied().max().unwrap_or(0);
         let highest = 100 - self.offsets.values().copied().min().unwrap_or(0);
         self.level = (value - self.offset(bus)).clamp(lowest, highest);
     }
 
-    /// Bus -> brightness to show.
-    pub fn targets(&self) -> Vec<(u32, i32)> {
+    /// Bus -> clamped target brightness.
+    pub(super) fn targets(&self) -> Vec<(BusId, Brightness)> {
         self.offsets
             .iter()
-            .map(|(&bus, &offset)| (bus, brightness::clamp(self.level + offset)))
+            .map(|(&bus, &offset)| (bus, Brightness::clamped(self.level + offset)))
             .collect()
     }
 }
@@ -70,7 +74,11 @@ impl Link {
 mod tests {
     use super::*;
 
-    fn sorted(link: &Link) -> Vec<(u32, i32)> {
+    fn b(v: i32) -> Brightness {
+        Brightness::clamped(v)
+    }
+
+    fn sorted(link: &Link) -> Vec<(BusId, Brightness)> {
         let mut targets = link.targets();
         targets.sort_unstable();
         targets
@@ -78,19 +86,20 @@ mod tests {
 
     #[test]
     fn keeps_offsets_through_the_limits() {
-        let mut link = Link::new([(1, 20), (2, 35)], 35);
-        link.move_to(2, 100);
-        assert_eq!(sorted(&link), [(1, 85), (2, 100)]);
+        let (b1, b2) = (BusId::new(1), BusId::new(2));
+        let mut link = Link::new([(b1, b(20)), (b2, b(35))], b(35));
+        link.move_to(b2, 100);
+        assert_eq!(sorted(&link), [(b1, b(85)), (b2, b(100))]);
 
-        link.move_to(2, 140);
-        assert_eq!(sorted(&link), [(1, 100), (2, 100)]);
-        assert_eq!(link.unclamped(2), 115);
+        link.move_to(b2, 140);
+        assert_eq!(sorted(&link), [(b1, b(100)), (b2, b(100))]);
+        assert_eq!(link.unclamped(b2), 115);
 
-        link.move_to(2, 110);
-        assert_eq!(sorted(&link), [(1, 95), (2, 100)]);
+        link.move_to(b2, 110);
+        assert_eq!(sorted(&link), [(b1, b(95)), (b2, b(100))]);
 
-        link.move_to(1, -50);
-        assert_eq!(sorted(&link), [(1, 0), (2, 0)]);
-        assert_eq!(link.unclamped(1), -15);
+        link.move_to(b1, -50);
+        assert_eq!(sorted(&link), [(b1, b(0)), (b2, b(0))]);
+        assert_eq!(link.unclamped(b1), -15);
     }
 }
