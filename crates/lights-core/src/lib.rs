@@ -27,6 +27,7 @@ pub mod ddcutil;
 pub mod error;
 pub mod grid;
 pub mod keys;
+pub mod layout;
 pub mod legal;
 pub mod monitors;
 pub mod types;

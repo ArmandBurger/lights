@@ -25,7 +25,10 @@
 //! address each monitor by its I2C bus (`ddcutil --bus N`), which skips that
 //! probe and is roughly twice as fast per call.
 
+use std::thread;
+
 use crate::ddcutil::{self, DdcError};
+use crate::layout;
 use crate::types::BusId;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -92,7 +95,18 @@ pub fn detect_raw() -> Result<String, DdcError> {
 }
 
 pub fn detect() -> Result<Vec<Display>, DdcError> {
-    Ok(parse(&detect_raw()?))
+    // Query display geometry concurrently with `ddcutil detect` (~10 ms vs ~700 ms)
+    // so spatial ordering adds zero wall-clock startup latency.
+    let (raw, outputs) = thread::scope(|scope| {
+        let layout_handle = scope.spawn(layout::detect_outputs);
+        let raw = detect_raw();
+        let outputs = layout_handle.join().unwrap_or_default();
+        (raw, outputs)
+    });
+
+    let mut displays = parse(&raw?);
+    layout::sort_displays(&mut displays, &outputs);
+    Ok(displays)
 }
 
 /// The text after `key` and at least one space, if the line contains `key`.
