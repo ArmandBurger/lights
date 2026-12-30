@@ -1879,7 +1879,7 @@ dependencies = [
 
 [[package]]
 name = "lights"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "clap",
  "lights-core",
@@ -1890,7 +1890,7 @@ dependencies = [
 
 [[package]]
 name = "lights-core"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "divan",
  "thiserror 2.0.27",
@@ -1899,7 +1899,7 @@ dependencies = [
 
 [[package]]
 name = "lights-gui"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "async-channel",
  "iced",
@@ -1908,7 +1908,7 @@ dependencies = [
 
 [[package]]
 name = "lights-tui"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "lights-core",
  "ratatui",
