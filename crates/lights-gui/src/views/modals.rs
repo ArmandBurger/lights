@@ -177,6 +177,7 @@ pub(crate) fn about<'a>() -> Element<'a, Message> {
             )
             .size(11)
             .color(theme::TEXT_MUTED),
+            rule::horizontal(1).style(theme::horizontal_divider),
             text(format!("Contact: {}", legal::CONTACT))
                 .size(11)
                 .color(theme::ACCENT_SOFT),
